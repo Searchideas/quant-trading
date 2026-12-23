@@ -1,7 +1,7 @@
 {
   "market": "us",
   "dated_by": "availability",
-  "us_equity": "SEC company facts, usable the day after the filing date",
-  "shares": "Yahoo share history, split-adjusted to the valuation close, never filled backward",
+  "us_equity": "SEC company facts, usable the day after the filing date. Parent equity is kept while that tag is filed. Equity including noncontrolling interest fills only before the parent tag starts or after it stops. A predecessor CIK is used only before the current filer starts.",
+  "shares": "Yahoo share history, split-adjusted to the valuation close, never filled backward. A filed basic weighted-average count is used only before that history starts. Singapore statement shares are used only before the Yahoo share history starts.",
   "singapore_book": "Yahoo statements after a filing lag, only where Yahoo returned the statement"
 }
