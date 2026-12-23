@@ -35,7 +35,25 @@ class Benchmark:
         self.prices = self.download_benchmark_data()
         self.returns = self.prices.pct_change().dropna()
         self.equity = initial_capital * (1 + self.returns).cumprod()
+        self._charge_entry()
         self.stats = self.summarize()
+
+    def _charge_entry(self) -> None:
+        """Buy the benchmark once and charge the same kind of cost as the book."""
+        from backtest.costs import trade_cost
+
+        if self.prices.empty or self.equity.empty:
+            return
+        market = "sg" if str(self.symbol).endswith(".SI") else "us"
+        price = float(self.prices.iloc[0])
+        if price <= 0:
+            return
+        shares = self.initial_capital / price
+        cost = trade_cost(shares, self.initial_capital, "buy", self.prices.index[0], market)
+        scale = max(self.initial_capital - cost, 0.0) / self.initial_capital
+        self.equity = self.equity * scale
+        self.returns = self.equity.pct_change().dropna()
+        self.currency = "SGD" if market == "sg" else "USD"
 
     def download_benchmark_data(self) -> pd.Series:
         end = self.end_date or pd.Timestamp.today().normalize().strftime("%Y-%m-%d")

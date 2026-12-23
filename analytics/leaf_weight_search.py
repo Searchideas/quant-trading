@@ -22,6 +22,7 @@ from analytics.yield_regime import assign_leaves
 from backtest.engine import BacktestEngine
 from strategy.benchmark import Benchmark
 from strategy.factor_strategy import (
+    hide_unlisted,
     load_strategy_data,
     normalize_factors,
     select_sector_best_weights,
@@ -68,13 +69,13 @@ def grid(step: int = 10) -> list[tuple[float, float, float, float]]:
 
 def factor_matrix(normalized: pd.DataFrame, tickers: list[str], factor: str) -> np.ndarray:
     columns = []
-    zeros = np.zeros(len(normalized), dtype=float)
+    missing = np.full(len(normalized), np.nan, dtype=float)
     for ticker in tickers:
         name = f"{ticker}_{factor}"
         if name in normalized.columns:
-            columns.append(normalized[name].fillna(0.0).to_numpy(dtype=float))
+            columns.append(normalized[name].to_numpy(dtype=float))
         else:
-            columns.append(zeros)
+            columns.append(missing)
     return np.column_stack(columns)
 
 
@@ -94,18 +95,33 @@ def leaf_keys(index: pd.DatetimeIndex, leaves: pd.DataFrame) -> np.ndarray:
 
 def score_frame(parts: dict[str, np.ndarray], mix: tuple[float, float, float, float], index, columns) -> pd.DataFrame:
     momentum, value, volatility, dividend = mix
-    values = (
-        momentum * parts["momentum"]
-        + value * parts["value"]
-        + volatility * parts["volatility"]
-        + dividend * parts["dividend"]
-    )
+    values = np.zeros_like(parts["momentum"], dtype=float)
+    missing = np.zeros(parts["momentum"].shape, dtype=bool)
+    for weight, name in (
+        (momentum, "momentum"),
+        (value, "value"),
+        (volatility, "volatility"),
+        (dividend, "dividend"),
+    ):
+        if weight == 0:
+            continue
+        values = values + weight * parts[name]
+        missing = missing | ~np.isfinite(parts[name])
+    values = np.where(missing, np.nan, values)
     return pd.DataFrame(values, index=index, columns=columns)
 
 
+def engine_returns(prices: pd.DataFrame, weights: pd.DataFrame, market: str = "us") -> pd.Series:
+    """Net return from the same engine the reported book uses."""
+    result = BacktestEngine(prices, weights, initial_capital=100_000.0, market=market).run()
+    return result["return"]
+
+
 def gross_returns(daily_returns: pd.DataFrame, weights: pd.DataFrame) -> np.ndarray:
-    held = weights.shift(1).reindex(index=daily_returns.index, columns=daily_returns.columns).fillna(0.0)
-    return np.nansum(held.to_numpy(dtype=float) * daily_returns.to_numpy(dtype=float), axis=1)
+    """Kept for callers that still pass a return panel. Prefer engine_returns."""
+    prices = (1.0 + daily_returns.fillna(0.0)).cumprod()
+    aligned = engine_returns(prices, weights).reindex(daily_returns.index).fillna(0.0)
+    return aligned.to_numpy(dtype=float)
 
 
 def best_mix_for_mask(
@@ -174,12 +190,18 @@ def stitch_scores(parts, index, columns, keys, chosen) -> pd.DataFrame:
     for i, key in enumerate(keys):
         mix = chosen.get(key, CONFIG_MIX)
         momentum[i], value[i], volatility[i], dividend[i] = mix
-    values = (
-        momentum[:, None] * parts["momentum"]
-        + value[:, None] * parts["value"]
-        + volatility[:, None] * parts["volatility"]
-        + dividend[:, None] * parts["dividend"]
-    )
+    stacked = np.zeros_like(parts["momentum"], dtype=float)
+    missing = np.zeros(parts["momentum"].shape, dtype=bool)
+    for weight, name in (
+        (momentum, "momentum"),
+        (value, "value"),
+        (volatility, "volatility"),
+        (dividend, "dividend"),
+    ):
+        part = parts[name]
+        stacked = stacked + weight[:, None] * part
+        missing = missing | ((weight[:, None] != 0) & ~np.isfinite(part))
+    values = np.where(missing, np.nan, stacked)
     return pd.DataFrame(values, index=index, columns=columns)
 
 
@@ -222,11 +244,15 @@ def main() -> None:
     if library is None:
         library = np.zeros((len(mixes), len(normalized.index)), dtype=float)
         for i, mix in enumerate(mixes):
-            frame = score_frame(parts, mix, normalized.index, tickers)
+            frame = hide_unlisted(score_frame(parts, mix, normalized.index, tickers), prices)
             book = select_sector_best_weights(
-                frame, categorizations, sector_cap, max_sector_weight=1.0, top_n_per_sector=2
+                frame,
+                categorizations,
+                max_sector_weight=1.0,
+                top_n_per_sector=2,
+                market_caps=data["market_caps"],
             )
-            library[i] = gross_returns(daily_returns, book)
+            library[i] = engine_returns(prices, book).reindex(normalized.index).fillna(0.0).to_numpy()
             if i % 40 == 0:
                 print(f"mix {i + 1}/{len(mixes)} {time.perf_counter() - started:.0f}s", flush=True)
         np.savez_compressed(cache, library=library)
@@ -243,8 +269,13 @@ def main() -> None:
     config_score = score_frame(parts, CONFIG_MIX, normalized.index, tickers)
 
     def book(score: pd.DataFrame) -> pd.DataFrame:
+        hidden = hide_unlisted(score, prices)
         return select_sector_best_weights(
-            score, categorizations, sector_cap, max_sector_weight=1.0, top_n_per_sector=2
+            hidden,
+            categorizations,
+            max_sector_weight=1.0,
+            top_n_per_sector=2,
+            market_caps=data["market_caps"],
         )
 
     fitted_equity = run_equity(prices, book(fitted_score), "2017-01-01")

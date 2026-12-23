@@ -1,0 +1,7 @@
+{
+  "market": "sg",
+  "dated_by": "availability",
+  "us_equity": "SEC company facts, usable the day after the filing date",
+  "shares": "Yahoo share history, split-adjusted to the valuation close, never filled backward",
+  "singapore_book": "Yahoo statements after a filing lag, only where Yahoo returned the statement"
+}

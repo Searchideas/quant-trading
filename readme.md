@@ -10,6 +10,8 @@
 7. python -m broker --market us --place
 
 #### Pipeline
+- US book equity comes from SEC filings, dated the day after the filing. Share counts and market caps are historical. A missing factor score stays missing.
+- Singapore book history starts only when Yahoo returns a statement. The Singapore account is in SGD and uses the Singapore fee schedule.
 - Download via yahoofinance required data to compute factor
 - Run factor value and retrieve sector mean and sd 
 - Gridsearch can help to find the best sharpe ratio allocation

@@ -16,10 +16,15 @@ from backtest.engine import BacktestEngine
 from paths import ensure_market_dirs
 from strategy.factor_strategy import (
     combine_final_score,
+    hide_unlisted,
     load_strategy_data,
     normalize_factors,
     select_sector_best_weights,
 )
+
+# The live mix was chosen on the full sample. A new search may rank only
+# sessions before this date. The later window is reported, not searched.
+SEARCH_END = pd.Timestamp("2023-01-01")
 
 
 def _weight_grid(step: float = 0.1) -> list[tuple[float, float, float, float]]:
@@ -131,23 +136,29 @@ def gridsearch_factor_weights(
     done = 0
     for top_n in top_n_values:
         for w_m, w_v, w_vol, w_div in grid:
-            final_score = combine_final_score(
-                normalized, tickers, w_m, w_v, w_vol, w_div
+            final_score = hide_unlisted(
+                combine_final_score(normalized, tickers, w_m, w_v, w_vol, w_div),
+                prices,
             )
             weights = select_sector_best_weights(
                 final_score,
                 data["categorizations"],
-                data["sector_market_cap"],
                 max_sector_weight=max_sector_weight,
                 top_n_per_sector=top_n,
+                market_caps=data["market_caps"],
             )
             bt = BacktestEngine(
                 prices,
                 weights,
                 initial_capital=initial_capital,
+                market=market_key,
             ).run()
-            rets = bt["return"].dropna()
-            versus = _against_benchmark(rets, benchmark)
+            search_end = SEARCH_END if market_key == "us" else pd.Timestamp("2024-01-01")
+            train = bt[bt.index < search_end]
+            rets = train["return"].dropna()
+            versus = _against_benchmark(rets, benchmark.reindex(rets.index))
+            holdout = bt[bt.index >= search_end]["return"].dropna()
+            holdout_return = float((1 + holdout).prod() - 1) if len(holdout) else float("nan")
             rows.append(
                 {
                     "top_n_per_sector": top_n,
@@ -156,8 +167,10 @@ def gridsearch_factor_weights(
                     "volatility_weight": w_vol,
                     "dividend_weight": w_div,
                     "adjusted_sharpe": adjusted_sharpe(rets),
-                    "max_drawdown": (bt["equity"] / bt["equity"].cummax() - 1).min(),
+                    "max_drawdown": (train["equity"] / train["equity"].cummax() - 1).min(),
                     "vol": rets.std() * np.sqrt(252),
+                    "holdout_return": holdout_return,
+                    "search_end": search_end.strftime("%Y-%m-%d"),
                     **versus,
                 }
             )

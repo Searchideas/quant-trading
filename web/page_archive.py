@@ -113,16 +113,17 @@ def held_names(row: pd.Series) -> tuple[str, ...]:
 def day_weights(
     score: pd.Series,
     categories: pd.DataFrame,
-    caps: pd.Series,
+    caps: pd.Series | pd.DataFrame | None,
 ) -> pd.Series:
     """Target book for one close. Same rule as the full weight history on a single row."""
     frame = pd.DataFrame([score])
+    market_caps = caps if isinstance(caps, pd.DataFrame) else None
     weights = select_sector_best_weights(
         frame,
         categories,
-        caps,
         max_sector_weight=1.0,
         top_n_per_sector=2,
+        market_caps=market_caps,
     )
     return weights.iloc[0]
 
@@ -185,10 +186,15 @@ def extend_records(
     spy.index = naive_index(spy.index)
     for day in added:
         held = weights.shift(2).loc[day].fillna(0.0)
-        move = returns.loc[day].fillna(0.0) if day in returns.index else 0.0
-        gross = float((held * move).sum())
-        if not pd.notna(gross):
-            gross = 0.0
+        if day not in returns.index:
+            raise ValueError(f"No return row for {day.date()}.")
+        move = returns.loc[day]
+        missing_held = held[(held > 0) & move.reindex(held.index).isna()]
+        if not missing_held.empty:
+            raise ValueError(
+                f"Held names have no return on {day.date()}: {', '.join(missing_held.index.astype(str))}"
+            )
+        gross = float((held * move.fillna(0.0)).sum())
         cost = _fee(weights, prices, day, book_equity)
         net = gross - (cost / book_equity if book_equity else 0.0)
         book_equity *= 1.0 + net

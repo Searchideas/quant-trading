@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from analytics.performance import max_drawdown, sharpe_ratio
@@ -105,14 +106,22 @@ def monthly_factor_weights(panel: pd.DataFrame, mapping: dict) -> pd.DataFrame:
 
 
 def blend_scores(normalized: pd.DataFrame, tickers: list[str], daily_weights: pd.DataFrame) -> pd.DataFrame:
-    score = pd.DataFrame(0.0, index=normalized.index, columns=tickers)
+    score = pd.DataFrame(np.nan, index=normalized.index, columns=tickers)
     for ticker in tickers:
-        score[ticker] = (
-            daily_weights["value"] * _factor_zscore(normalized, ticker, "value")
-            + daily_weights["dividend"] * _factor_zscore(normalized, ticker, "dividend")
-            + daily_weights["low_volatility"] * _factor_zscore(normalized, ticker, "volatility")
-        )
-    return score.fillna(0.0)
+        total = pd.Series(0.0, index=normalized.index)
+        missing = pd.Series(False, index=normalized.index)
+        for weight_name, factor in (
+            ("value", "value"),
+            ("dividend", "dividend"),
+            ("low_volatility", "volatility"),
+        ):
+            weight = daily_weights[weight_name]
+            zscore = _factor_zscore(normalized, ticker, factor)
+            active = weight != 0
+            missing = missing | (active & zscore.isna())
+            total = total + weight * zscore.fillna(0.0)
+        score[ticker] = total.where(~missing)
+    return score
 
 
 def run_book(prices: pd.DataFrame, stock_weights: pd.DataFrame) -> pd.Series:
@@ -156,8 +165,8 @@ def main() -> None:
 
     categorizations = data["categorizations"]
     sector_cap = data["sector_market_cap"]
-    timed_book = select_sector_best_weights(timed_score, categorizations, sector_cap, max_sector_weight=1.0, top_n_per_sector=2)
-    fixed_book = select_sector_best_weights(fixed_score, categorizations, sector_cap, max_sector_weight=1.0, top_n_per_sector=2)
+    timed_book = select_sector_best_weights(timed_score, categorizations, max_sector_weight=1.0, top_n_per_sector=2, market_caps=data["market_caps"])
+    fixed_book = select_sector_best_weights(fixed_score, categorizations, max_sector_weight=1.0, top_n_per_sector=2, market_caps=data["market_caps"])
 
     prices = data["price_data"]
     timed_equity = run_book(prices, timed_book)

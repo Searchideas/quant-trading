@@ -11,6 +11,7 @@ import json
 import warnings
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from analytics.performance import max_drawdown, sharpe_ratio
@@ -95,10 +96,16 @@ def blend(normalized: pd.DataFrame, tickers: list[str], weights: pd.DataFrame) -
             ("momentum", "momentum"),
         ):
             name = f"{ticker}_{column}"
-            series = normalized[name].fillna(0.0) if name in normalized.columns else 0.0
+            if name in normalized.columns:
+                series = normalized[name]
+            else:
+                series = pd.Series(np.nan, index=normalized.index)
+            if weights[factor] == 0:
+                continue
             total = total + weights[factor] * series
+            total = total.where(series.notna())
         score[ticker] = total
-    return score.fillna(0.0)
+    return score
 
 
 def constant_weights(index: pd.DatetimeIndex, mix: dict[str, float]) -> pd.DataFrame:
@@ -137,9 +144,9 @@ def book(score, data) -> pd.DataFrame:
     return select_sector_best_weights(
         score,
         data["categorizations"],
-        data["sector_market_cap"],
         max_sector_weight=1.0,
         top_n_per_sector=2,
+        market_caps=data["market_caps"],
     )
 
 

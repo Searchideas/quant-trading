@@ -221,7 +221,13 @@ def _blend(
         total = pd.Series(0.0, index=normalized.index)
         for factor, weight in weights.items():
             column = f"{name}_{factor}"
-            if column in normalized.columns and weight:
-                total = total + weight * normalized[column].fillna(0.0)
+            if weight == 0:
+                continue
+            if column not in normalized.columns:
+                total = pd.Series(np.nan, index=normalized.index)
+                break
+            piece = normalized[column]
+            total = total + weight * piece
+            total = total.where(piece.notna())
         columns[name] = total
     return pd.DataFrame(columns, index=normalized.index)
