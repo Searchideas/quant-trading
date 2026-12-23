@@ -14,11 +14,11 @@ def _read_sector(processed_dir: Path, name: str) -> pd.DataFrame | None:
 
 
 def load_strategy_data(market: str | None = None) -> dict[str, pd.DataFrame | pd.Series]:
-    from factors.io import load_market_caps, load_price_data
+    from factors.io import keep_factor_columns, keep_sector_names, load_market_caps, load_price_data
 
     raw_dir, processed_dir = get_paths(market)
     categorizations = pd.read_csv(raw_dir / "categorizations_data.csv", index_col=0)
-    price_data = load_price_data(market)
+    price_data = keep_sector_names(load_price_data(market), categorizations)
     market_caps = load_market_caps(market)
     if market_caps.empty:
         # Today's cap is not a historical weight. Leave the panel empty so the
@@ -33,10 +33,14 @@ def load_strategy_data(market: str | None = None) -> dict[str, pd.DataFrame | pd
     return {
         "price_data": price_data,
         "market_caps": market_caps,
-        "dividend_data": pd.read_csv(raw_dir / "dividend_data.csv", index_col=0, parse_dates=True),
+        "dividend_data": keep_sector_names(
+            pd.read_csv(raw_dir / "dividend_data.csv", index_col=0, parse_dates=True),
+            categorizations,
+        ),
         "categorizations": categorizations,
-        "factors_combined": pd.read_csv(
-            processed_dir / "factors_combined.csv", index_col=0, parse_dates=True
+        "factors_combined": keep_factor_columns(
+            pd.read_csv(processed_dir / "factors_combined.csv", index_col=0, parse_dates=True),
+            categorizations,
         ),
         "sector_value": pd.read_csv(
             processed_dir / "sector_value.csv", index_col=0, parse_dates=True

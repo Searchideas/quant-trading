@@ -114,8 +114,10 @@ def record_sleeve(
 def format_report(snapshot: dict, performance: dict, day: str) -> str:
     """Text sent to Telegram. Orders in this message have not been sent."""
     currency = snapshot["currency"]
+    market = str(snapshot.get("market") or "us").lower()
+    sleeve_name = "Singapore sleeve" if market == "sg" else "US sleeve"
     lines = [
-        f"US sleeve {day} 08:00 SGT",
+        f"{sleeve_name} {day} 08:00 SGT",
         "Excluded from this return and from orders: VOO, TSM, GLD, DBS, OCBC.",
         f"Sleeve value: {snapshot['sleeve']:,.2f} {currency}",
     ]
@@ -126,7 +128,7 @@ def format_report(snapshot: dict, performance: dict, day: str) -> str:
         )
     withdrawal = float(snapshot.get("withdrawal") or 0.0)
     if withdrawal >= 1:
-        lines.append(f"Cash converted out of USD is a withdrawal: {withdrawal:,.2f} {currency}.")
+        lines.append(f"Cash converted out of {currency} is a withdrawal: {withdrawal:,.2f} {currency}.")
     if pd.notna(performance["daily_return"]):
         lines.append(f"Since yesterday: {performance['daily_return']:+.2%}")
     lines.append(f"Since {performance['since']}: {performance['total_return']:+.2%}")

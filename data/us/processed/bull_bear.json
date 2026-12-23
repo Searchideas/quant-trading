@@ -7,25 +7,25 @@
     "value": 0.0,
     "volatility": 0.9,
     "dividend": 0.0,
-    "train_sharpe": 0.6421732797700663,
+    "train_sharpe": 0.6484336185400348,
     "train_days": 1180
   },
   "bear_mix": {
     "momentum": 0.0,
-    "value": 0.2,
-    "volatility": 0.3,
-    "dividend": 0.5,
-    "train_sharpe": 0.7485623025830741,
+    "value": 0.0,
+    "volatility": 0.2,
+    "dividend": 0.8,
+    "train_sharpe": 0.7035647718977311,
     "train_days": 328
   },
   "full_window": {
-    "bull_bear": 1.163671030178267,
-    "live_mix": 2.337885333026057,
-    "spy": 2.770394665383517
+    "bull_bear": 1.1808445481533267,
+    "live_mix": 2.20316583022338,
+    "spy": 2.7703940722927367
   },
   "holdout": {
-    "bull_bear": 0.21940463578519642,
-    "live_mix": 1.4380578534883655,
-    "spy": 1.0203752537676927
+    "bull_bear": 0.2500051595402284,
+    "live_mix": 1.4265233097621253,
+    "spy": 1.0203747428712933
   }
 }

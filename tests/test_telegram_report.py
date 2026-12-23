@@ -64,7 +64,33 @@ def test_report_lists_weights_and_does_not_claim_orders_were_sent():
     assert "CRM 25.0% -> 20 shares" in text
     assert "BUY 20 CRM" in text
     assert "Reply approve" in text
+    assert "US sleeve 2026-10-07" in text
+    assert "17,698.21 USD" in text
+    assert "US cash session" in text
     assert "Excluded from this return and from orders: VOO, TSM, GLD, DBS, OCBC." in text
+
+
+def test_singapore_report_names_the_market_and_currency():
+    plan = pd.DataFrame(
+        [{"ticker": "Z74.SI", "weight": 0.5, "target_shares": 100, "current_shares": 0}]
+    )
+    orders = pd.DataFrame([{"action": "BUY", "delta_shares": 100, "tiger_symbol": "Z74"}])
+    text = format_report(
+        {
+            "market": "sg",
+            "currency": "SGD",
+            "sleeve": 12000.0,
+            "plan": plan,
+            "orders": orders,
+            "withdrawal": 25.0,
+        },
+        {"daily_return": float("nan"), "total_return": 0.0, "since": "2026-10-07"},
+        "2026-10-07",
+    )
+    assert text.startswith("Singapore sleeve 2026-10-07")
+    assert "12,000.00 SGD" in text
+    assert "Cash converted out of SGD is a withdrawal: 25.00 SGD." in text
+    assert "US sleeve" not in text
 
 
 def test_wednesday_morning_in_singapore_is_before_the_us_open():

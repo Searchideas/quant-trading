@@ -29,6 +29,16 @@ FILING_USE_LAG_DAYS = 1
 CLASS_B_TICKERS = {"BRK-B", "BRK.B"}
 CLASS_B_PER_CLASS_A = 1500.0
 FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A", "20-F", "40-F", "6-K"}
+# The ticker file points at the current filer. These successors started filing
+# after the listed company already had an earlier CIK. Predecessor figures are
+# used only before the successor's first equity date.
+PREDECESSOR_CIK = {
+    "0002115436": "0000034088",  # XOM, Exxon Mobil Corporation
+    "0001744489": "0001001039",  # DIS, earlier Walt Disney filer
+    "0002012383": "0001364742",  # BLK, BlackRock Finance
+    "0001730168": "0001649338",  # AVGO, Broadcom Ltd
+    "0001835632": "0001058057",  # MRVL, Marvell Technology Group
+}
 
 
 def _sec_json(url: str) -> dict:
@@ -97,15 +107,44 @@ def pit_levels(rows: list[dict]) -> pd.Series:
     return series
 
 
+def combine_equity_concepts(parent: pd.Series, including: pd.Series) -> pd.Series:
+    """Keep parent equity while that tag is filed. Fill only outside that span.
+
+    Some companies stop tagging StockholdersEquity and keep filing equity that
+    includes noncontrolling interest. The other tag is ignored on dates inside
+    the parent span, because the two figures can differ.
+    """
+    if parent.empty:
+        return including
+    if including.empty:
+        return parent
+    early = including[including.index < parent.index.min()]
+    late = including[including.index > parent.index.max()]
+    combined = pd.concat([early, parent, late]).sort_index()
+    return combined[~combined.index.duplicated(keep="last")]
+
+
+def splice_before(later: pd.Series, earlier: pd.Series) -> pd.Series:
+    """Use ``earlier`` only on dates before ``later`` starts. No backward fill."""
+    if earlier.empty:
+        return later
+    if later.empty:
+        return earlier
+    prefix = earlier[earlier.index < later.index.min()]
+    if prefix.empty:
+        return later
+    combined = pd.concat([prefix, later]).sort_index()
+    return combined[~combined.index.duplicated(keep="last")]
+
+
 def sec_equity(company: dict) -> pd.Series:
-    for concept in (
-        "StockholdersEquity",
-        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
-    ):
-        series = pit_levels(_facts(company, "us-gaap", concept))
-        if not series.empty:
-            return series
-    return pd.Series(dtype=float)
+    parent = pit_levels(_facts(company, "us-gaap", "StockholdersEquity"))
+    including = pit_levels(
+        _facts(company, "us-gaap", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest")
+    )
+    equity = combine_equity_concepts(parent, including)
+    partners = pit_levels(_facts(company, "us-gaap", "PartnersCapital"))
+    return splice_before(equity, partners)
 
 
 def sec_shares(company: dict) -> pd.Series:
@@ -113,6 +152,16 @@ def sec_shares(company: dict) -> pd.Series:
     if series.empty:
         series = pit_levels(_facts(company, "us-gaap", "CommonStockSharesOutstanding"))
     return series
+
+
+def sec_weighted_shares(company: dict) -> pd.Series:
+    """Filed basic weighted-average shares. Used only when period-end shares are missing."""
+    return pit_levels(_facts(company, "us-gaap", "WeightedAverageNumberOfSharesOutstandingBasic"))
+
+
+def load_sec_company(cik: str) -> dict:
+    time.sleep(SEC_PAUSE_SECONDS)
+    return _sec_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json")
 
 
 def _naive_index(index) -> pd.DatetimeIndex:
@@ -233,8 +282,8 @@ def local_session_prices(prices: pd.DataFrame, min_coverage: float = 0.5) -> pd.
     return kept
 
 
-def _yahoo_statement_equity(symbol: str) -> pd.Series:
-    """Statement equity, dated after a filing lag. No figure is invented."""
+def _yahoo_statement_row(symbol: str, names: tuple[str, ...]) -> pd.Series:
+    """One statement row, dated after a filing lag. No figure is invented."""
     ticker = yf.Ticker(symbol)
     pieces = []
     for attr, lag in (
@@ -248,24 +297,61 @@ def _yahoo_statement_equity(symbol: str) -> pd.Series:
             continue
         if frame is None or frame.empty:
             continue
-        equity_row = None
-        for name in (
-            "Common Stock Equity",
-            "Stockholders Equity",
-            "Total Equity Gross Minority Interest",
-        ):
+        row = None
+        for name in names:
             if name in frame.index:
-                equity_row = frame.loc[name]
+                row = frame.loc[name]
                 break
-        if equity_row is None:
+        if row is None:
             continue
-        equity = pd.to_numeric(equity_row, errors="coerce").dropna()
-        equity.index = _naive_index(equity.index) + pd.Timedelta(days=lag)
-        pieces.append(equity)
+        values = pd.to_numeric(row, errors="coerce").dropna()
+        if values.empty:
+            continue
+        values.index = _naive_index(values.index) + pd.Timedelta(days=lag)
+        pieces.append(values)
     if not pieces:
         return pd.Series(dtype=float)
     combined = pd.concat(pieces).sort_index()
     return combined[~combined.index.duplicated(keep="last")]
+
+
+def _yahoo_statement_equity(symbol: str) -> pd.Series:
+    """Statement equity, dated after a filing lag. No figure is invented."""
+    return _yahoo_statement_row(
+        symbol,
+        (
+            "Common Stock Equity",
+            "Stockholders Equity",
+            "Total Equity Gross Minority Interest",
+        ),
+    )
+
+
+def yahoo_statement_shares(symbol: str) -> pd.Series:
+    """Ordinary shares from the statement, dated after the same filing lag."""
+    return _yahoo_statement_row(symbol, ("Ordinary Shares Number", "Share Issued"))
+
+
+def statement_matches_trading_currency(symbol: str) -> bool:
+    """False when Yahoo's statement currency is not the traded currency.
+
+    A book in rupiah, yuan, or dollars cannot be divided by a price in another
+    currency. The book stays missing. No exchange rate is applied.
+    """
+    try:
+        info = yf.Ticker(symbol).get_info()
+    except Exception as exc:
+        print(f"{symbol} currency: {exc}")
+        return False
+    traded = info.get("currency")
+    financial = info.get("financialCurrency")
+    if not traded or not financial:
+        print(f"{symbol}: trading or statement currency is missing. Book left blank.")
+        return False
+    if str(traded).upper() != str(financial).upper():
+        print(f"{symbol}: statement {financial} differs from price {traded}. Book left blank.")
+        return False
+    return True
 
 
 def _book_per_share(equity: pd.Series, shares: pd.Series, sessions: pd.DatetimeIndex) -> pd.Series:
@@ -312,20 +398,30 @@ def rebuild_us_fundamentals(
         cik = tickers.get(symbol.upper().replace(".", "-"))
         equity = pd.Series(dtype=float)
         sec_share_series = pd.Series(dtype=float)
+        weighted_shares = pd.Series(dtype=float)
         if cik is None:
             missing_equity.append(symbol)
         else:
-            time.sleep(SEC_PAUSE_SECONDS)
             try:
-                company = _sec_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json")
+                company = load_sec_company(cik)
                 equity = sec_equity(company)
                 sec_share_series = sec_shares(company)
+                weighted_shares = sec_weighted_shares(company)
+                predecessor = PREDECESSOR_CIK.get(cik)
+                if predecessor and (equity.empty or equity.index.min() > start + pd.Timedelta(days=45)):
+                    earlier = sec_equity(load_sec_company(predecessor))
+                    equity = splice_before(equity, earlier)
+                    if sec_share_series.empty or sec_share_series.index.min() > start + pd.Timedelta(days=45):
+                        sec_share_series = splice_before(sec_share_series, sec_shares(load_sec_company(predecessor)))
             except Exception as exc:
                 print(f"{symbol} SEC: {exc}")
                 missing_equity.append(symbol)
         splits = yahoo_splits(symbol)
         yahoo_shares = yahoo_share_history(symbol)
         chosen = choose_share_history(symbol, yahoo_shares, sec_share_series, splits, start)
+        if chosen.empty or not shares_cover_window(chosen, start):
+            weighted = class_b_equivalent(symbol, split_adjust_shares(weighted_shares, splits))
+            chosen = splice_before(chosen, weighted)
         if not chosen.empty:
             shares[symbol] = chosen.reindex(chosen.index.union(sessions)).sort_index().ffill().reindex(sessions)
         if not equity.empty:
@@ -354,18 +450,22 @@ def rebuild_sg_fundamentals(
     book = pd.DataFrame(index=sessions, columns=symbols, dtype=float)
     shares = pd.DataFrame(index=sessions, columns=symbols, dtype=float)
     for symbol in symbols:
-        equity = _yahoo_statement_equity(symbol)
+        equity = _yahoo_statement_equity(symbol) if statement_matches_trading_currency(symbol) else pd.Series(dtype=float)
         splits = yahoo_splits(symbol)
         yahoo_shares = split_adjust_shares(yahoo_share_history(symbol), splits)
-        if not yahoo_shares.empty:
+        statement_shares = split_adjust_shares(yahoo_statement_shares(symbol), splits)
+        # Yahoo's daily share history can start years after the statement.
+        # The statement count is used only before that daily history starts.
+        chosen_shares = splice_before(yahoo_shares, statement_shares)
+        if not chosen_shares.empty:
             shares[symbol] = (
-                yahoo_shares.reindex(yahoo_shares.index.union(sessions)).sort_index().ffill().reindex(sessions)
+                chosen_shares.reindex(chosen_shares.index.union(sessions)).sort_index().ffill().reindex(sessions)
             )
-        if not equity.empty and not yahoo_shares.empty:
+        if not equity.empty and not chosen_shares.empty:
             # Equity and the split-adjusted share count have to describe the
-            # same claim. If the share history starts after the statement, the
+            # same claim. If both share sources start after the statement, the
             # earlier book stays missing.
-            book[symbol] = _book_per_share(equity, yahoo_shares, sessions)
+            book[symbol] = _book_per_share(equity, chosen_shares, sessions)
         print(
             f"{symbol}: book {'yes' if book[symbol].notna().any() else 'no'}, "
             f"shares {'yes' if shares[symbol].notna().any() else 'no'}",
@@ -382,9 +482,21 @@ def write_book_meta(path: Path, market: str) -> None:
     payload = {
         "market": market,
         "dated_by": "availability",
-        "us_equity": "SEC company facts, usable the day after the filing date",
-        "shares": "Yahoo share history, split-adjusted to the valuation close, never filled backward",
-        "singapore_book": "Yahoo statements after a filing lag, only where Yahoo returned the statement",
+        "us_equity": (
+            "SEC company facts, usable the day after the filing date. "
+            "Parent equity is kept while that tag is filed. Equity including "
+            "noncontrolling interest fills only before the parent tag starts or "
+            "after it stops. A predecessor CIK is used only before the current filer starts."
+        ),
+        "shares": (
+            "Yahoo share history, split-adjusted to the valuation close, never filled backward. "
+            "A filed basic weighted-average count is used only before that history starts. "
+            "Singapore statement shares are used only before the Yahoo share history starts."
+        ),
+        "singapore_book": (
+            "Yahoo statements after a filing lag, only where Yahoo returned the statement "
+            "and the statement currency matches the traded currency. No exchange rate is applied."
+        ),
     }
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
