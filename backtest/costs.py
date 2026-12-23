@@ -1,10 +1,16 @@
-"""Tiger Brokers Singapore fees for US stocks and ETFs.
+"""Tiger Brokers Singapore fees for US stocks and Singapore stocks.
 
 Each weight change is one order. Share count is the traded dollars divided by
 that day's close. A fee is raised to its minimum, then cut at its maximum.
 Orders under one share waive commission and pay a 1% platform fee capped at $1.
 FINRA's trading-activity fee is charged on sells before 1 Oct 2026 and is zero
 after that. Singapore GST of 9% is applied to the fee total.
+
+US stock fees are in US dollars. Singapore stock fees are in Singapore dollars.
+The account currency follows the market. A spread and slippage charge is added
+on top of the broker fee: 5 basis points of traded value for US stocks and
+10 basis points for Singapore stocks. Those two rates are assumptions, not a
+measured quote.
 """
 
 from __future__ import annotations
@@ -27,6 +33,18 @@ TAF_MAX = 9.79
 TAF_ENDS = pd.Timestamp("2026-10-01")
 CAT_PER_SHARE = 0.000003
 GST_RATE = 0.09
+
+# Singapore stocks, Tiger Prime schedule published for SGX shares, ETFs, and REITs.
+SG_COMMISSION_RATE = 0.0003
+SG_COMMISSION_MIN = 0.99
+SG_PLATFORM_RATE = 0.0003
+SG_PLATFORM_MIN = 1.0
+SG_TRADING_RATE = 0.000075
+SG_CLEARING_RATE = 0.000325
+
+# Spread and slippage, charged on traded value. Not a broker schedule.
+SLIPPAGE_BPS = {"us": 5.0, "sg": 10.0}
+ACCOUNT_CURRENCY = {"us": "USD", "sg": "SGD"}
 
 
 def _bounded(amount: float, minimum: float | None, cap: float | None) -> float:
@@ -62,12 +80,46 @@ def order_fee(shares: float, trade_value: float, side: str, trade_date: pd.Times
     return (commission + platform + settlement + cat + sec + taf) * (1 + GST_RATE)
 
 
+def singapore_order_fee(trade_value: float) -> float:
+    """Singapore-dollar fee for one SGX stock order, including 9% GST."""
+    trade_value = abs(float(trade_value))
+    if trade_value == 0:
+        return 0.0
+    commission = max(SG_COMMISSION_RATE * trade_value, SG_COMMISSION_MIN)
+    platform = max(SG_PLATFORM_RATE * trade_value, SG_PLATFORM_MIN)
+    trading = SG_TRADING_RATE * trade_value
+    clearing = SG_CLEARING_RATE * trade_value
+    return (commission + platform + trading + clearing) * (1 + GST_RATE)
+
+
+def slippage_cost(trade_value: float, market: str) -> float:
+    """Spread and slippage on one order, in the account currency."""
+    rate = SLIPPAGE_BPS.get(market, SLIPPAGE_BPS["us"]) / 10_000.0
+    return abs(float(trade_value)) * rate
+
+
+def trade_cost(
+    shares: float,
+    trade_value: float,
+    side: str,
+    trade_date: pd.Timestamp,
+    market: str = "us",
+) -> float:
+    """Broker fee plus spread and slippage for one order."""
+    if market == "sg":
+        fee = singapore_order_fee(trade_value)
+    else:
+        fee = order_fee(shares, trade_value, side, trade_date)
+    return fee + slippage_cost(trade_value, market)
+
+
 def calculate_costs(
     weightage: pd.DataFrame,
     prev_equity: pd.Series,
     prices: pd.DataFrame,
+    market: str = "us",
 ) -> pd.Series:
-    """Tiger fee for each name whose weight changes, sized off prior equity."""
+    """Fee for each name whose weight changes, sized off prior equity."""
     if weightage.empty:
         return pd.Series(dtype=float)
 
@@ -90,6 +142,6 @@ def calculate_costs(
             trade_value = abs(float(change)) * float(capital)
             shares = trade_value / float(price)
             side = "buy" if float(change) > 0 else "sell"
-            total += order_fee(shares, trade_value, side, date)
+            total += trade_cost(shares, trade_value, side, date, market)
         costs.loc[date] = total
     return costs

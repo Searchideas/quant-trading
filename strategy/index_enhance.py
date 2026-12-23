@@ -90,11 +90,24 @@ def review_sessions(sessions: pd.DatetimeIndex) -> pd.DatetimeIndex:
 def share_proxy(latest_prices: pd.Series, market_cap: pd.Series) -> pd.Series:
     """Today's market cap divided by the latest price.
 
-    This is a current share-count proxy, not a historical free-float file.
+    This is a current share-count proxy. The historical book does not use it.
     """
     prices = latest_prices.replace(0, np.nan)
     shares = market_cap.reindex(prices.index) / prices
     return shares.replace([np.inf, -np.inf], np.nan)
+
+
+def shares_on(shares: pd.Series | pd.DataFrame, day: pd.Timestamp, members: list[str]) -> pd.Series:
+    """Share count known on this session. A later count is not used."""
+    if isinstance(shares, pd.DataFrame):
+        known = shares.copy()
+        known.index = pd.to_datetime(known.index)
+        known = known.reindex(columns=members).sort_index().ffill()
+        earlier = known.loc[: pd.Timestamp(day)]
+        if earlier.empty:
+            return pd.Series(np.nan, index=members)
+        return earlier.iloc[-1]
+    return shares.reindex(members)
 
 
 def index_weights(prices: pd.Series, shares: pd.Series) -> pd.Series:
@@ -207,7 +220,8 @@ def build_books(
     The weight dated on a session earns the next session's return. The review
     close decides the book; it is applied on the following session.
     """
-    members = [name for name in shares.index if name in prices.columns]
+    share_names = list(shares.columns) if isinstance(shares, pd.DataFrame) else list(shares.index)
+    members = [name for name in share_names if name in prices.columns]
     prices = prices[members].sort_index()
     reviews = review_sessions(prices.index)
     index_rows = []
@@ -219,7 +233,7 @@ def build_books(
     for session in prices.index:
         if session in review_lookup:
             current_prices = prices.loc[session]
-            base = index_weights(current_prices, shares.reindex(members))
+            base = index_weights(current_prices, shares_on(shares, session, members))
             cov = daily_covariance(prices[members], session)
             score = scores.reindex(columns=members).loc[session] if session in scores.index else pd.Series(dtype=float)
             active = fit_active(base, score, cov, budget=budget, max_active=max_active)
@@ -271,11 +285,16 @@ def result_frame(index_book: pd.DataFrame, port_book: pd.DataFrame, prices: pd.D
     The book stored on a session was set at the previous close, and it earns
     this session's close-to-close move. The decision close itself is not earned.
     """
-    returns = prices.reindex(columns=index_book.columns).pct_change(fill_method=None)
+    marked = prices.reindex(columns=index_book.columns).ffill()
+    returns = marked.pct_change(fill_method=None)
     held_index = index_book.shift(1).fillna(0.0)
     held_port = port_book.shift(1).fillna(0.0)
+    missing_index = ((held_index > 0) & returns.isna()).any(axis=1)
+    missing_port = ((held_port > 0) & returns.isna()).any(axis=1)
     index_return = (held_index * returns).sum(axis=1, min_count=1)
     port_return = (held_port * returns).sum(axis=1, min_count=1)
+    index_return = index_return.mask(missing_index)
+    port_return = port_return.mask(missing_port)
     frame = pd.DataFrame(
         {
             "index_return": index_return,
@@ -335,21 +354,31 @@ def run_singapore(root: Path | None = None) -> dict[str, pd.DataFrame | dict]:
     root = ROOT if root is None else Path(root)
     raw = root / "data" / "sg" / "raw"
     processed = root / "data" / "sg" / "processed"
-    prices = pd.read_csv(raw / "price_data.csv", index_col=0, parse_dates=True)
-    categories = pd.read_csv(raw / "categorizations_data.csv", index_col=0)
+    from factors.io import load_price_data, load_shares
+
+    prices = load_price_data("sg")
+    shares = load_shares("sg")
     normalized = pd.read_csv(processed / "factors_normalized.csv", index_col=0, parse_dates=True)
     members = [name for name in STI_MEMBERS if name in prices.columns]
     leaves = singapore_leaves(root)
-    latest = prices[members].ffill().iloc[-1]
-    shares = share_proxy(latest, categories["market_cap"])
-    search = choose_mixes(prices[members], shares, normalized, leaves, members)
+    if shares.empty:
+        raise SystemExit("Singapore share history is missing. Refusing the current share-count proxy.")
+    shares = shares.reindex(index=prices.index, columns=members)
+    search = choose_mixes(
+        prices[members],
+        shares,
+        normalized,
+        leaves,
+        members,
+        train_end=pd.Timestamp("2025-07-01"),
+    )
     search["name"] = [
         "Before the yield history is long enough" if pd.isna(row.high_yield) else LEAF_NAME[(bool(row.high_yield), bool(row.wide_credit))]
         for row in search.itertuples(index=False)
     ]
     chosen = search.attrs["chosen"]
     scores = blended_scores(normalized, prices.index, members, leaves, chosen)
-    index_book, port_book, reviews = build_books(prices[members], shares.reindex(members), scores)
+    index_book, port_book, reviews = build_books(prices[members], shares.reindex(columns=members), scores)
     if not reviews.empty:
         reviews["leaf"] = [leaf_on(day, leaves) for day in reviews["date"]]
         reviews["mix"] = [mix_text(mix_on(day, leaves, chosen)) for day in reviews["date"]]
@@ -390,6 +419,15 @@ def main() -> None:
     print(f"Index total return: {summary['index_return']:+.2%}")
     print(f"Enhanced total return: {summary['portfolio_return']:+.2%}")
     print(f"Excess return: {summary['excess_return']:+.2%}")
+    holdout = payload["results"][payload["results"].index >= "2025-07-01"]
+    if len(holdout) > 2:
+        index_hold = float((1.0 + holdout["index_return"]).prod() - 1.0)
+        port_hold = float((1.0 + holdout["portfolio_return"]).prod() - 1.0)
+        print(
+            f"Holdout from 2025-07-01, mixes chosen earlier: "
+            f"index {index_hold:+.2%}, book {port_hold:+.2%}, excess {port_hold - index_hold:+.2%}"
+        )
+    print("Membership is the October 2026 STI list. Share counts are historical.")
     print(f"Realized tracking error: {summary['realized_tracking_error']:.2%}")
     print(f"Information ratio: {summary['information_ratio']:.2f}")
     print(f"Reviews: {int(summary['reviews'])}")

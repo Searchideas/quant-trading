@@ -106,7 +106,7 @@ def download_book_data(symbols: list[str]) -> pd.DataFrame:
     return book_data
 
 def download_yahoo_dividends(symbols: list[str]) -> pd.DataFrame:
-    """Yahoo dividend payments. Secondary source for symbols Tiger missed."""
+    """Yahoo dividend payments for the full history Yahoo returns."""
     frames = {}
     for symbol in symbols:
         try:
@@ -133,22 +133,28 @@ def download_dividend_data(
     start_date: str,
     market: str = "us",
 ) -> pd.DataFrame:
-    """Tiger dividend history first. Yahoo fills symbols Tiger did not return."""
-    from broker.quotes import combine_closes, download_tiger_dividends
+    """Yahoo dividends for the full test window.
 
-    print(f"[{market}] Requesting Tiger dividends...")
-    tiger = download_tiger_dividends(symbols, start_date, market)
-    print(f"[{market}] Requesting Yahoo dividends for the cross-check...")
+    Tiger is only a cross-check. A shorter Tiger history must not cut off
+    the years the backtest needs.
+    """
+    from broker.quotes import download_tiger_dividends
+
+    print(f"[{market}] Requesting Yahoo dividends...")
     yahoo = download_yahoo_dividends(symbols)
-    dividends, filled = combine_closes(tiger, yahoo)
-    if tiger.empty:
-        print(f"[{market}] Using Yahoo dividends for {dividends.shape[1]} symbols.")
-        return dividends
-    print(
-        f"[{market}] Tiger dividends: {tiger.shape[1]} symbols. "
-        f"Yahoo filled {len(filled)}."
-    )
-    return dividends
+    print(f"[{market}] Requesting Tiger dividends for the cross-check...")
+    tiger = download_tiger_dividends(symbols, start_date, market)
+    if yahoo.empty and not tiger.empty:
+        print(f"[{market}] Yahoo dividends were empty. Using Tiger for {tiger.shape[1]} symbols.")
+        return tiger
+    if not tiger.empty and not yahoo.empty:
+        overlap = tiger.index.intersection(yahoo.index)
+        shared = [name for name in tiger.columns if name in yahoo.columns]
+        if len(overlap) and shared:
+            gap = (tiger.loc[overlap, shared] - yahoo.loc[overlap, shared]).abs()
+            print(f"[{market}] Dividend cells differing by more than 0.01: {int((gap > 0.01).sum().sum())}.")
+    print(f"[{market}] Using Yahoo dividends for {yahoo.shape[1]} symbols.")
+    return yahoo
 
 def sector_categorization(symbols: list[str]) -> pd.DataFrame:
     rows = {}
@@ -184,13 +190,38 @@ def download_all(
     categorizations_data = sector_categorization(tickers)
     print(f"[{market}] Downloading price data from {cfg.start_date}...")
     price_data = download_prices(tickers, cfg.start_date, market)
-    print(f"[{market}] Downloading book data...")
-    book_data = download_book_data(tickers)
+    book_data = pd.DataFrame()
+
+    from factors.point_in_time import (
+        download_valuation_prices,
+        local_session_prices,
+        rebuild_sg_fundamentals,
+        rebuild_us_fundamentals,
+        write_book_meta,
+    )
+
+    price_data = local_session_prices(price_data)
+    print(f"[{market}] Downloading split-adjusted valuation closes...")
+    valuation = local_session_prices(download_valuation_prices(tickers, cfg.start_date))
+    valuation = valuation.reindex(price_data.index)
+    print(f"[{market}] Rebuilding point-in-time book, shares, and market cap...")
+    if market == "us":
+        book_data, shares_data, market_caps = rebuild_us_fundamentals(
+            tickers, cfg.start_date, valuation
+        )
+    else:
+        book_data, shares_data, market_caps = rebuild_sg_fundamentals(
+            tickers, cfg.start_date, valuation
+        )
 
     dividend_data.to_csv(raw_dir / "dividend_data.csv")
     price_data.to_csv(raw_dir / "price_data.csv")
+    valuation.to_csv(raw_dir / "valuation_price.csv")
     book_data.to_csv(raw_dir / "book_data.csv")
+    shares_data.to_csv(raw_dir / "shares_data.csv")
+    market_caps.to_csv(raw_dir / "market_cap.csv")
     categorizations_data.to_csv(raw_dir / "categorizations_data.csv")
+    write_book_meta(raw_dir / "book_meta.json", market)
     print(f"[{market}] Saved raw data to {raw_dir}")
     return price_data, book_data, categorizations_data
 

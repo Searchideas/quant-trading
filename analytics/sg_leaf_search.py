@@ -55,7 +55,9 @@ def _factor_panel(normalized: pd.DataFrame, members: list[str], sessions: pd.Dat
         for factor_index, factor in enumerate(factors):
             column = f"{name}_{factor}"
             if column in aligned.columns:
-                panel[:, name_index, factor_index] = aligned[column].fillna(0.0).to_numpy(dtype=float)
+                panel[:, name_index, factor_index] = aligned[column].to_numpy(dtype=float)
+            else:
+                panel[:, name_index, factor_index] = np.nan
     return panel
 
 
@@ -126,7 +128,9 @@ def excess_paths(
             benchmark = float(np.nansum(index_book * move))
             excess[:, index] = portfolio - benchmark
         if day in review_lookup:
-            base = index_weights(prices.loc[day], shares.reindex(members)).reindex(members).fillna(0.0)
+            from strategy.index_enhance import shares_on
+
+            base = index_weights(prices.loc[day], shares_on(shares, day, members)).reindex(members).fillna(0.0)
             base_values = base.to_numpy(dtype=float)
             covariance = daily_covariance(prices, day).reindex(index=members, columns=members).fillna(0.0)
             active = _active_batch(base_values, scores[:, index, :], covariance.to_numpy(dtype=float))
@@ -151,15 +155,17 @@ def choose_mixes(
     normalized: pd.DataFrame,
     leaves: pd.DataFrame,
     members: list[str],
+    train_end: pd.Timestamp | None = None,
 ) -> pd.DataFrame:
-    """One winning mix per leaf, plus the mix used before the tree can speak."""
+    """One winning mix per leaf, chosen only on sessions before ``train_end``."""
     sessions = prices.index
     panel = _factor_panel(normalized, members, sessions)
     mixes = grid()
     weights = np.asarray(mixes, dtype=float)
     scores = np.einsum("mf,dnf->mdn", weights, panel)
     reviews = review_sessions(sessions)
-    excess = excess_paths(prices[members], shares.reindex(members), scores, reviews)
+    share_input = shares if isinstance(shares, pd.DataFrame) else shares.reindex(members)
+    excess = excess_paths(prices[members], share_input, scores, reviews)
     month = pd.Series(sessions, index=sessions).dt.to_period("M").dt.to_timestamp()
     flags = leaves.reindex(month.to_numpy()).ffill()
     rows = []
@@ -171,6 +177,8 @@ def choose_mixes(
         else:
             mask = ((flags["high_yield"] == key[0]) & (flags["wide_credit"] == key[1])).fillna(False).to_numpy()
             name = ""
+        if train_end is not None:
+            mask = mask & np.array(sessions < train_end, dtype=bool)
         best_mix = (0.0, 0.0, 0.0, 0.0)
         best_ratio = float("nan")
         for index, mix in enumerate(mixes):

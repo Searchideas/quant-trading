@@ -334,16 +334,23 @@ def choose_train_mixes(parts, prices, categories, caps, index, tickers, keys) ->
     mixes = grid(step=10)
     window = index[(index >= TRAIN_START) & (index < TRAIN_END)]
     positions = index.get_indexer(window)
-    daily = prices.reindex(index=window, columns=tickers).pct_change(fill_method=None).fillna(0.0)
+    from analytics.leaf_weight_search import engine_returns
+
     library = np.zeros((len(mixes), len(window)))
     window_parts = {name: values[positions] for name, values in parts.items()}
     window_keys = [keys[int(pos)] for pos in positions]
+    window_prices = prices.reindex(index=window, columns=tickers)
+    window_caps = caps.reindex(index=window, columns=tickers) if isinstance(caps, pd.DataFrame) else caps
     for i, mix in enumerate(mixes):
-        frame = score_frame(window_parts, mix, window, tickers)
+        frame = hide_unlisted(score_frame(window_parts, mix, window, tickers), window_prices)
         book = select_sector_best_weights(
-            frame, categories, caps, max_sector_weight=1.0, top_n_per_sector=2
+            frame,
+            categories,
+            max_sector_weight=1.0,
+            top_n_per_sector=2,
+            market_caps=window_caps if isinstance(window_caps, pd.DataFrame) else None,
         )
-        library[i] = gross_returns(daily, book)
+        library[i] = engine_returns(window_prices, book).reindex(window).fillna(0.0).to_numpy()
         if (i + 1) % 40 == 0 or i + 1 == len(mixes):
             print(f"train mix {i + 1}/{len(mixes)}")
     chosen = {}
@@ -366,9 +373,9 @@ def simulate(data, normalized, tickers, keys, mixes):
     book = select_sector_best_weights(
         score,
         data["categorizations"],
-        data["sector_market_cap"],
         max_sector_weight=1.0,
         top_n_per_sector=2,
+        market_caps=data["market_caps"],
     )
     listed = listed_span(prices).reindex(index=book.index, columns=book.columns).fillna(False)
     held_unlisted = book.where(~listed).fillna(0.0)
@@ -401,8 +408,18 @@ def simulate(data, normalized, tickers, keys, mixes):
 
 def propose_new_book(prices, categories, mixes, leaves, new_days):
     """Scores for the new sessions only. Does not write factor files."""
-    value_df = ValueFactor(prices, load_book_data("us")).calculate_value_factor()
-    dividend_df = DividendFactor(prices, load_dividend_data("us")).calculate_dividend_factor()
+    from factors.io import load_valuation_prices
+    from factors.point_in_time import book_already_available
+    from paths import get_paths
+
+    raw_dir, _ = get_paths("us")
+    valuation = load_valuation_prices("us").reindex(index=prices.index, columns=prices.columns)
+    value_df = ValueFactor(
+        valuation,
+        load_book_data("us"),
+        already_available=book_already_available(raw_dir),
+    ).calculate_value_factor()
+    dividend_df = DividendFactor(valuation, load_dividend_data("us")).calculate_dividend_factor()
     momentum_df = MomentumFactor(prices).calculate_momentum()
     volatility_df = VolatilityFactor(prices).calculate_volatility()
     combined = pd.concat(
@@ -444,7 +461,9 @@ def propose_new_book(prices, categories, mixes, leaves, new_days):
         stitch_scores(parts, normalized.index, tickers, keys, mixes),
         prices.reindex(columns=tickers),
     )
-    caps = sector_caps(categories)
+    from factors.io import load_market_caps
+
+    caps = load_market_caps("us")
     rows = []
     leaves_out = []
     for day in new_days:
@@ -453,7 +472,8 @@ def propose_new_book(prices, categories, mixes, leaves, new_days):
             leaves_out.append("")
             continue
         loc = score.index.get_loc(day)
-        rows.append(day_weights(score.iloc[loc], categories, caps))
+        day_caps = caps.reindex(index=[day], columns=score.columns) if not caps.empty else None
+        rows.append(day_weights(score.iloc[loc], categories, day_caps))
         leaves_out.append(leaf_text(keys[loc]))
     return pd.DataFrame(rows, index=new_days), pd.Series(leaves_out, index=new_days)
 
@@ -565,7 +585,7 @@ def rebuild() -> None:
         parts,
         data["price_data"],
         data["categorizations"],
-        data["sector_market_cap"],
+        data["market_caps"],
         normalized.index,
         tickers,
         keys,

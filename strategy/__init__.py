@@ -88,9 +88,9 @@ def run_strategy(
     weights = select_sector_best_weights(
         final_score,
         data["categorizations"],
-        data["sector_market_cap"],
         max_sector_weight=max_sector_weight,
         top_n_per_sector=top_n_per_sector,
+        market_caps=data["market_caps"],
     )
     portfolio = Portfolio(
         weights, sectors=data["categorizations"]["sector"], capital=initial_capital
@@ -105,7 +105,16 @@ def run_strategy(
         data["price_data"],
         weights,
         initial_capital=initial_capital,
+        market=market,
     ).run()
+    print(
+        f"[{market}] Account currency: {backtest['currency'].iloc[0]}. "
+        "The live mix is not treated as an out-of-sample choice."
+    )
+    holdout = backtest[backtest.index >= "2023-01-01"]
+    if len(holdout) > 2:
+        holdout_return = float(holdout["equity"].iloc[-1] / holdout["equity"].iloc[0] - 1)
+        print(f"[{market}] Holdout from 2023-01-01, frozen rule: {holdout_return:+.2%}")
     backtest.to_csv(processed_dir / "backtest_results.csv")
 
     start = data["price_data"].index[0].strftime("%Y-%m-%d")

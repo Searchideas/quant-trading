@@ -3,7 +3,15 @@ from pathlib import Path
 import pandas as pd
 
 from .fundamentals import growth_and_quality, load_statement_frames
-from .io import load_book_data, load_categorizations, load_price_data, load_dividend_data
+from .io import (
+    load_book_data,
+    load_categorizations,
+    load_dividend_data,
+    load_market_caps,
+    load_price_data,
+    load_shares,
+    load_valuation_prices,
+)
 from .momentum import MomentumFactor
 from .value import ValueFactor
 from .volatility import VolatilityFactor
@@ -15,7 +23,10 @@ __all__ = [
     "VolatilityFactor",
     "DividendFactor",
     "load_price_data",
+    "load_valuation_prices",
     "load_book_data",
+    "load_market_caps",
+    "load_shares",
     "load_categorizations",
     "factor_processing",
     "sector_mean",
@@ -52,10 +63,21 @@ def factor_processing(
     if categorizations is None:
         categorizations = load_categorizations(market)
 
-    value_df = ValueFactor(price_data, book_data).calculate_value_factor()
+    from factors.point_in_time import book_already_available
+    from paths import get_paths
+
+    raw_dir, _ = get_paths(market)
+    valuation = price_data
+    valuation_path = raw_dir / "valuation_price.csv"
+    if valuation_path.exists():
+        valuation = load_valuation_prices(market).reindex(index=price_data.index, columns=price_data.columns)
+    already = book_already_available(raw_dir)
+    value_df = ValueFactor(
+        valuation, book_data, already_available=already
+    ).calculate_value_factor()
     momentum_df = MomentumFactor(price_data).calculate_momentum()
     volatility_df = VolatilityFactor(price_data).calculate_volatility()
-    dividend_df = DividendFactor(price_data, dividend_data).calculate_dividend_factor()
+    dividend_df = DividendFactor(valuation, dividend_data).calculate_dividend_factor()
     growth_df = pd.DataFrame(index=price_data.index)
     quality_df = pd.DataFrame(index=price_data.index)
     statements = load_statement_frames(market)

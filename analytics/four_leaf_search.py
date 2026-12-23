@@ -114,7 +114,11 @@ def main() -> None:
 
     def book(score: pd.DataFrame) -> pd.DataFrame:
         return select_sector_best_weights(
-            score, categorizations, sector_cap, max_sector_weight=1.0, top_n_per_sector=2
+            score,
+            categorizations,
+            max_sector_weight=1.0,
+            top_n_per_sector=2,
+            market_caps=data["market_caps"],
         )
 
     capital = 100_000.0
