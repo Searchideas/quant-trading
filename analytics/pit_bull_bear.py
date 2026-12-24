@@ -1,10 +1,11 @@
-"""Point-in-time S&P 500 retest of the bull and bear factor search.
+"""Point-in-time S&P 500 search for the bull and bear factor mix.
 
 The universe is each session's index members, including companies that later
 left. A bull session is one where SPY's prior close is above its prior
-200-session average. Bull and bear mixes, and the number of names per sector,
-are chosen only on sessions before 2023. Later sessions are reported and are
-not used to choose the rule. Live settings in config.py are not changed.
+200-session average. At the start of each year the bull mix, the bear mix,
+and the number of names per sector are chosen from earlier sessions only.
+That year's sessions are then traded with the frozen choice. Live settings
+in config.py are not changed.
 """
 
 from __future__ import annotations
@@ -53,10 +54,12 @@ from factors.volatility import VolatilityFactor
 from strategy.factor_strategy import hide_unlisted, normalize_factors, select_sector_best_weights
 
 PANEL_DIR = CACHE / "bull_bear_panels"
+LIBRARY_PATH = CACHE / "bull_bear_library.parquet"
 PASTED_BULL = (0.0, 0.2, 0.0, 0.8)
 PASTED_BEAR = (0.0, 0.2, 0.1, 0.7)
 FACTORS = ("momentum", "value", "volatility", "dividend")
 MIN_DAYS = 60
+WALK_START_YEAR = 2020
 
 _STATE: dict = {}
 
@@ -323,17 +326,95 @@ def mix_label(mix: tuple) -> str:
     return " / ".join(str(int(round(weight * 100))) for weight in mix)
 
 
-def run() -> dict:
-    panels = prepare_panels()
-    state = build_scores(panels)
-    labels = bull_labels(panels["spy_close"], state["index"]).astype("boolean")
-    earned = labels.shift(2)
-    train = pd.Series(state["index"] < TRAIN_END, index=state["index"])
-    bull_train = train & earned.eq(True)
-    bear_train = train & earned.eq(False)
-    mixes = grid(step=10)
-    if LIVE_MIX not in mixes:
-        mixes.append(LIVE_MIX)
+def prior_mask(index: pd.DatetimeIndex, year: int) -> pd.Series:
+    """Sessions strictly before the year. Later returns cannot enter the choice."""
+    return pd.Series(index < pd.Timestamp(year=year, month=1, day=1), index=index)
+
+
+def choose_before(
+    libraries: dict,
+    state: dict,
+    labels: pd.Series,
+    earned: pd.Series,
+    year: int,
+) -> dict | None:
+    """Pick bull mix, bear mix, and names per sector from sessions before `year`."""
+    prior = prior_mask(state["index"], year)
+    bull_train = prior & earned.eq(True)
+    bear_train = prior & earned.eq(False)
+    if int(bull_train.sum()) < MIN_DAYS or int(bear_train.sum()) < MIN_DAYS:
+        return None
+    best = None
+    for n in range(1, 6):
+        bull_mix, bull_sharpe = choose_mix(libraries[n], bull_train)
+        bear_mix, bear_sharpe = choose_mix(libraries[n], bear_train)
+        score = stitch_score(
+            state["parts"],
+            state["index"],
+            state["tickers"],
+            state["membership"],
+            state["listed"],
+            labels,
+            bull_mix,
+            bear_mix,
+        )
+        returns = book_returns(score, n, state)
+        pre = returns[prior.reindex(returns.index).fillna(False)]
+        row = {
+            "year": year,
+            "n": n,
+            "bull_mix": list(bull_mix),
+            "bear_mix": list(bear_mix),
+            "bull_train_sharpe": bull_sharpe,
+            "bear_train_sharpe": bear_sharpe,
+            "prior_sharpe": float(sharpe_ratio(pre)),
+            "bull_days": int(bull_train.sum()),
+            "bear_days": int(bear_train.sum()),
+            "score": score,
+        }
+        if best is None or row["prior_sharpe"] > best["prior_sharpe"]:
+            best = row
+    return best
+
+
+def walk_forward_weights(libraries: dict, state: dict, labels: pd.Series, earned: pd.Series) -> tuple[pd.DataFrame, list]:
+    """Hold each year's book only after that year's choice is known."""
+    weights = pd.DataFrame(0.0, index=state["index"], columns=state["tickers"])
+    choices = []
+    years = sorted({int(stamp.year) for stamp in state["index"] if stamp.year >= WALK_START_YEAR})
+    for year in years:
+        choice = choose_before(libraries, state, labels, earned, year)
+        if choice is None:
+            continue
+        book = select_sector_best_weights(
+            choice["score"],
+            state["categorizations"],
+            max_sector_weight=1.0,
+            top_n_per_sector=choice["n"],
+            market_caps=state["caps"],
+        )
+        in_year = weights.index.year == year
+        weights.loc[in_year] = book.loc[in_year]
+        choices.append({k: v for k, v in choice.items() if k != "score"})
+        print(
+            f"{year}: n={choice['n']} bull {mix_label(tuple(choice['bull_mix']))} "
+            f"bear {mix_label(tuple(choice['bear_mix']))} prior Sharpe {choice['prior_sharpe']:.3f}",
+            flush=True,
+        )
+    return weights, choices
+
+
+def load_library(state: dict, mixes: list) -> dict:
+    if LIBRARY_PATH.exists():
+        frame = pd.read_parquet(LIBRARY_PATH)
+        libraries = {n: {} for n in range(1, 6)}
+        for column in frame.columns:
+            n_text, mix_text = column.split("|", 1)
+            mix = tuple(float(part) for part in mix_text.split(","))
+            libraries[int(n_text)][mix] = frame[column]
+        if all(len(libraries[n]) == len(mixes) for n in range(1, 6)):
+            print("Loaded saved mix library", flush=True)
+            return libraries
 
     jobs = [(mix, n) for n in range(1, 6) for mix in mixes]
     print(f"Scoring {len(jobs)} books", flush=True)
@@ -346,6 +427,27 @@ def run() -> dict:
             done += 1
             if done % 40 == 0 or done == len(jobs):
                 print(f"book {done}/{len(jobs)}", flush=True)
+    columns = {}
+    for n, library in libraries.items():
+        for mix, returns in library.items():
+            columns[f"{n}|{','.join(str(weight) for weight in mix)}"] = returns
+    pd.DataFrame(columns).to_parquet(LIBRARY_PATH)
+    return libraries
+
+
+def run() -> dict:
+    panels = prepare_panels()
+    state = build_scores(panels)
+    labels = bull_labels(panels["spy_close"], state["index"]).astype("boolean")
+    earned = labels.shift(2)
+    train = pd.Series(state["index"] < TRAIN_END, index=state["index"])
+    bull_train = train & earned.eq(True)
+    bear_train = train & earned.eq(False)
+    mixes = grid(step=10)
+    if LIVE_MIX not in mixes:
+        mixes.append(LIVE_MIX)
+
+    libraries = load_library(state, mixes)
 
     rows = []
     chosen = None
@@ -410,12 +512,19 @@ def run() -> dict:
     fixed_returns = book_returns(fixed_score, 1, state)
     fixed_equity = equity_from_returns(fixed_returns)
 
+    walk_weights, walk_choices = walk_forward_weights(libraries, state, labels, earned)
+    walk_returns = engine_returns(state["prices"], walk_weights)
+    walk_equity = equity_from_returns(walk_returns)
+    walk_start = pd.Timestamp(year=WALK_START_YEAR, month=1, day=1)
+
     spy = spy_equity(panels, state["index"])
     years = []
     chosen_years = yearly_returns(chosen["equity"])
     live_years = yearly_returns(live_equity)
     pasted_years = yearly_returns(pasted_equity)
+    walk_years = yearly_returns(walk_equity)
     spy_years = yearly_returns(spy)
+    spy_walk_years = spy_years
     for year in chosen_years:
         years.append(
             {
@@ -424,14 +533,26 @@ def run() -> dict:
                 "live": live_years.get(year),
                 "chosen": chosen_years[year],
                 "pasted_mixes": pasted_years.get(year),
+                "walk_forward": walk_years.get(year) if int(year) >= WALK_START_YEAR else None,
+                "spy_walk_forward": spy_walk_years.get(year) if int(year) >= WALK_START_YEAR else None,
             }
         )
 
     result = {
         "rule": (
             "Point-in-time S&P 500 members. Bull when the prior SPY close is above "
-            "its prior 200-session average. Mixes and names per sector chosen on sessions before 2023."
+            "its prior 200-session average. Each year's bull mix, bear mix, and names "
+            "per sector are chosen from earlier sessions only."
         ),
+        "walk_forward_start": str(walk_start.date()),
+        "walk_forward_return": float(
+            walk_equity.iloc[-1] / walk_equity[walk_equity.index < walk_start].iloc[-1] - 1.0
+        ),
+        "walk_forward_spy": float(spy.iloc[-1] / spy[spy.index < walk_start].iloc[-1] - 1.0),
+        "walk_forward_choices": walk_choices,
+        "latest_bull_mix": walk_choices[-1]["bull_mix"] if walk_choices else None,
+        "latest_bear_mix": walk_choices[-1]["bear_mix"] if walk_choices else None,
+        "latest_n": walk_choices[-1]["n"] if walk_choices else None,
         "start": str(state["index"][0].date()),
         "end": str(state["index"][-1].date()),
         "names": len(state["tickers"]),
@@ -451,6 +572,16 @@ def run() -> dict:
         "spy_holdout": window_return(spy, TRAIN_END),
         "years_ahead_chosen": int(sum(1 for row in years if row["chosen"] > row["spy"])),
         "years_ahead_live": int(sum(1 for row in years if row["live"] > row["spy"])),
+        "years_ahead_walk_forward": int(
+            sum(
+                1
+                for row in years
+                if row["year"] >= WALK_START_YEAR
+                and row["walk_forward"] is not None
+                and row["spy_walk_forward"] is not None
+                and row["walk_forward"] > row["spy_walk_forward"]
+            )
+        ),
         "search": [{k: v for k, v in row.items()} for row in rows],
         "years": years,
         "price_sources": {

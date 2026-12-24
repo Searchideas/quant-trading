@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from analytics.pit_bull_bear import choose_mix, score_frame, sharpe_on
+from analytics.pit_bull_bear import choose_mix, prior_mask, score_frame, sharpe_on
 
 
 def test_a_name_outside_the_index_is_not_scored():
@@ -35,3 +35,11 @@ def test_the_mix_choice_ignores_sessions_outside_the_mask():
     chosen, _score = choose_mix(library, early)
     assert chosen == (0.0, 1.0, 0.0, 0.0)
     assert sharpe_on(steady, early) > sharpe_on(late_spike, early)
+
+
+def test_a_year_choice_uses_only_earlier_sessions():
+    index = pd.bdate_range("2022-12-28", periods=6)
+    mask = prior_mask(index, 2023)
+    assert bool(mask.loc["2022-12-30"])
+    assert not bool(mask.loc["2023-01-02"])
+    assert not bool(mask.loc["2023-01-03"])
