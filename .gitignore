@@ -8,4 +8,5 @@ __pycache__/
 .pytest_cache/
 *.pyc
 data/us/processed/leaf_return_library.npz
+data/us/pit/
 _yield_probe.txt
