@@ -9,3 +9,5 @@ __pycache__/
 *.pyc
 data/us/processed/leaf_return_library.npz
 _yield_probe.txt
+research/binance_crypto/out/
+research/alpaca_crypto/out/
