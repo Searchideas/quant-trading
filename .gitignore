@@ -10,3 +10,5 @@ __pycache__/
 data/us/processed/leaf_return_library.npz
 data/us/pit/
 _yield_probe.txt
+research/binance_crypto/out/
+research/alpaca_crypto/out/
