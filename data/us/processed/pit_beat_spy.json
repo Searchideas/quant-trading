@@ -1,0 +1,309 @@
+{
+  "rule": "Point-in-time S&P 500 members. Each year from 2020, the bull mix, bear mix, and names per sector are chosen from earlier sessions only. A choice must beat SPY on both compounded return and Sharpe over those earlier sessions. Among books that clear that bar, the choice is the one with the largest prior excess return. If no book clears the bar, the previous year's book is kept.",
+  "walk_forward_start": "2020-01-01",
+  "end": "2026-12-22",
+  "walk_forward_return": 2.1767483631026807,
+  "walk_forward_spy": 1.4980817699251743,
+  "walk_forward_sharpe": 0.7854525524884342,
+  "walk_forward_spy_sharpe": 0.7544684334914032,
+  "walk_forward_max_drawdown": -0.3733287114377867,
+  "spy_max_drawdown": -0.3371728469838797,
+  "beat_spy_return": true,
+  "beat_spy_sharpe": true,
+  "years_ahead": 5,
+  "years_scored": 7,
+  "choices": [
+    {
+      "year": 2020,
+      "n": 1,
+      "bull_mix": [
+        0.1,
+        0.2,
+        0.0,
+        0.7
+      ],
+      "bear_mix": [
+        0.4,
+        0.1,
+        0.2,
+        0.3
+      ],
+      "prior_return": 0.820325002709072,
+      "prior_sharpe": 1.405007035117894,
+      "prior_spy_return": 0.5125246851066527,
+      "prior_spy_sharpe": 1.1437885598063073,
+      "prior_excess": 0.3078003176024193,
+      "qualified": true,
+      "approx_return": 0.8448283053689261,
+      "approx_sharpe": 1.4354000171860402,
+      "bull_days": 670,
+      "bear_days": 82,
+      "approx_beat_count": 1554,
+      "verified": 30,
+      "kept_previous": false
+    },
+    {
+      "year": 2021,
+      "n": 1,
+      "bull_mix": [
+        0.1,
+        0.2,
+        0.0,
+        0.7
+      ],
+      "bear_mix": [
+        0.1,
+        0.0,
+        0.0,
+        0.9
+      ],
+      "prior_return": 1.6328109302219471,
+      "prior_sharpe": 0.9568211322161342,
+      "prior_spy_return": 0.7897950819672128,
+      "prior_spy_sharpe": 0.8273907518040966,
+      "prior_excess": 0.8430158482547343,
+      "qualified": true,
+      "approx_return": 1.6761196745611073,
+      "approx_sharpe": 0.9711350145769038,
+      "bull_days": 861,
+      "bear_days": 144,
+      "approx_beat_count": 1340,
+      "verified": 30,
+      "kept_previous": false
+    },
+    {
+      "year": 2022,
+      "n": 1,
+      "bull_mix": [
+        0.1,
+        0.2,
+        0.0,
+        0.7
+      ],
+      "bear_mix": [
+        0.1,
+        0.0,
+        0.0,
+        0.9
+      ],
+      "prior_return": 2.0148186988727987,
+      "prior_sharpe": 0.9319635275167827,
+      "prior_spy_return": 1.3039812646370104,
+      "prior_spy_sharpe": 0.981233682975428,
+      "prior_excess": 0.7108374342357884,
+      "qualified": false,
+      "approx_return": 1.6761196745611073,
+      "approx_sharpe": 0.9711350145769038,
+      "bull_days": 861,
+      "bear_days": 144,
+      "approx_beat_count": 1340,
+      "verified": 30,
+      "kept_previous": true
+    },
+    {
+      "year": 2023,
+      "n": 1,
+      "bull_mix": [
+        0.1,
+        0.2,
+        0.0,
+        0.7
+      ],
+      "bear_mix": [
+        0.1,
+        0.0,
+        0.0,
+        0.9
+      ],
+      "prior_return": 1.8566187409469999,
+      "prior_sharpe": 0.7692600650692568,
+      "prior_spy_return": 0.8852245395278251,
+      "prior_spy_sharpe": 0.6327009819091931,
+      "prior_excess": 0.9713942014191748,
+      "qualified": true,
+      "approx_return": 1.9198072402478359,
+      "approx_sharpe": 0.782803348351565,
+      "bull_days": 1154,
+      "bear_days": 354,
+      "approx_beat_count": 2221,
+      "verified": 30,
+      "kept_previous": false
+    },
+    {
+      "year": 2024,
+      "n": 1,
+      "bull_mix": [
+        0.1,
+        0.1,
+        0.0,
+        0.8
+      ],
+      "bear_mix": [
+        0.1,
+        0.0,
+        0.0,
+        0.9
+      ],
+      "prior_return": 3.1790790787145573,
+      "prior_sharpe": 0.9006884576870531,
+      "prior_spy_return": 1.3786965947211955,
+      "prior_spy_sharpe": 0.7473702346187849,
+      "prior_excess": 1.8003824839933618,
+      "qualified": true,
+      "approx_return": 3.205216935311645,
+      "approx_sharpe": 0.9042328150744734,
+      "bull_days": 1375,
+      "bear_days": 383,
+      "approx_beat_count": 1280,
+      "verified": 30,
+      "kept_previous": false
+    },
+    {
+      "year": 2025,
+      "n": 1,
+      "bull_mix": [
+        0.1,
+        0.2,
+        0.0,
+        0.7
+      ],
+      "bear_mix": [
+        0.1,
+        0.0,
+        0.0,
+        0.9
+      ],
+      "prior_return": 4.728748888778746,
+      "prior_sharpe": 0.9656241658040033,
+      "prior_spy_return": 1.9706699791126092,
+      "prior_spy_sharpe": 0.8353139418141631,
+      "prior_excess": 2.758078909666137,
+      "qualified": true,
+      "approx_return": 4.8582763381299925,
+      "approx_sharpe": 0.9767715014105829,
+      "bull_days": 1627,
+      "bear_days": 383,
+      "approx_beat_count": 1146,
+      "verified": 30,
+      "kept_previous": false
+    },
+    {
+      "year": 2026,
+      "n": 1,
+      "bull_mix": [
+        0.0,
+        0.1,
+        0.1,
+        0.8
+      ],
+      "bear_mix": [
+        0.1,
+        0.0,
+        0.0,
+        0.9
+      ],
+      "prior_return": 5.746815374484639,
+      "prior_sharpe": 0.9798286410927888,
+      "prior_spy_return": 2.4970447496677135,
+      "prior_spy_sharpe": 0.8475678420628107,
+      "prior_excess": 3.249770624816925,
+      "qualified": true,
+      "approx_return": 5.823130120286054,
+      "approx_sharpe": 0.9851696702324659,
+      "bull_days": 1835,
+      "bear_days": 425,
+      "approx_beat_count": 419,
+      "verified": 30,
+      "kept_previous": false
+    }
+  ],
+  "latest_n": 1,
+  "latest_bull_mix": [
+    0.0,
+    0.1,
+    0.1,
+    0.8
+  ],
+  "latest_bear_mix": [
+    0.1,
+    0.0,
+    0.0,
+    0.9
+  ],
+  "frozen_pre_2020": {
+    "n": 1,
+    "bull_mix": [
+      0.1,
+      0.2,
+      0.0,
+      0.7
+    ],
+    "bear_mix": [
+      0.4,
+      0.1,
+      0.2,
+      0.3
+    ],
+    "prior_return": 0.820325002709072,
+    "prior_sharpe": 1.405007035117894,
+    "prior_spy_return": 0.5125246851066527,
+    "prior_spy_sharpe": 1.1437885598063073,
+    "later_return": 1.648782241593937,
+    "later_sharpe": 0.6988458464938812,
+    "later_spy_return": 1.4980817699251743,
+    "later_spy_sharpe": 0.7544684334914032
+  },
+  "years": [
+    {
+      "year": 2020,
+      "spy": 0.18331627879581336,
+      "walk_forward": 0.1840192025816363,
+      "frozen_pre_2020": 0.19435536635009698,
+      "ahead": true
+    },
+    {
+      "year": 2021,
+      "spy": 0.2872877391665627,
+      "walk_forward": 0.14197112235283238,
+      "frozen_pre_2020": 0.14449101690019694,
+      "ahead": false
+    },
+    {
+      "year": 2022,
+      "spy": -0.18175352878798612,
+      "walk_forward": -0.05750719716134445,
+      "frozen_pre_2020": -0.10000179437215317,
+      "ahead": true
+    },
+    {
+      "year": 2023,
+      "spy": 0.26175770835073253,
+      "walk_forward": 0.43933176788625694,
+      "frozen_pre_2020": 0.36009455126754286,
+      "ahead": true
+    },
+    {
+      "year": 2024,
+      "spy": 0.2488646032895172,
+      "walk_forward": 0.343883754709821,
+      "frozen_pre_2020": 0.3858248846360217,
+      "ahead": true
+    },
+    {
+      "year": 2025,
+      "spy": 0.17719059143430593,
+      "walk_forward": 0.15615157988580397,
+      "frozen_pre_2020": 0.1073530606845059,
+      "ahead": false
+    },
+    {
+      "year": 2026,
+      "spy": 0.0804581047428039,
+      "walk_forward": 0.11468847947744032,
+      "frozen_pre_2020": 0.031561422588126664,
+      "ahead": true
+    }
+  ],
+  "names": 700,
+  "live_config_changed": false
+}
